@@ -140,6 +140,15 @@ after every preselection and scan decision is made. (The guarded AUR
 installer also skips the stock `updatedb` locate refresh, a root-only step
 left to its regular schedule.)
 
+## Packages hidden from updates
+
+`libfprint-egismoc-sdcp-git` is left out of update lists and yay system
+upgrades, **even while the shield is OFF**. The AUR advertises it as version
+`0`, which pacman sorts above every version it really builds, so yay would
+rebuild it on every update. Update it with `yay -S libfprint-egismoc-sdcp-git`.
+This entry will be removed once the AUR metadata is fixed; no other package is
+affected.
+
 ## Privilege boundary
 
 - Plugin code (QML, CLI, hooks, shadows) contains no elevation primitives:
