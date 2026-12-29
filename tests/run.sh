@@ -53,7 +53,7 @@ printf 'RECOMMENDATION: CAUTION\nbecause \033[2Jreasons\n'
 exit 0
 S
 pkg() { local d="$T/aur/$1.git"; mkdir -p "$d"; git -C "$d" init -q 2>/dev/null
-  printf '%s\n' "${@:2}" > "$d/PKGBUILD"; git -C "$d" add -A; git -C "$d" commit -qm "$1"; }
+  printf '%s\n' "${@:2}" > "$d/PKGBUILD"; [[ -f $d/.SRCINFO ]] || printf 'pkgbase = %s\npkgname = %s\n' "$1" "$1" > "$d/.SRCINFO"; git -C "$d" add -A; git -C "$d" commit -qm "$1"; }
 echo SECRET > "$T/secret"; mkdir -p "$T/aur/evil.git"; ln -s "$T/secret" "$T/aur/evil.git/link"
 pkg good ok; pkg evil EVIL; pkg parent aurdep=child; pkg child EVIL; pkg splitbase ok
 
@@ -123,9 +123,26 @@ clone evil; ln -sf /etc/hostname "$T/build/link"
 check "redirected symlink voids the approval" '[[ $(hookb evil) == ABORT* ]]'
 clone evil; rm "$T/build/PKGBUILD"; ln -s "$T/aur/evil.git/PKGBUILD" "$T/build/PKGBUILD"
 check "file replaced by a symlink voids the approval" '[[ $(hookb evil) == ABORT* ]]'
-printf '\tsource = patch.diff\n\tsource = x::https://e.x/a.tgz\n' > "$T/aur/evil.git/.SRCINFO"; pkg evil EVIL src
+printf 'pkgbase = evil\npkgname = evil\n\tsource = patch.diff\n\tsource = x::https://e.x/a.tgz\n' > "$T/aur/evil.git/.SRCINFO"; pkg evil EVIL src
 decide evil; clone evil; echo x > "$T/build/patch.diff"
 check "undeclared local source voids the approval" '[[ $(hookb evil) == ABORT* ]] && grep -q "patch.diff (not in" "$T/hook.err" && ! grep -q "a.tgz" "$T/hook.err"'
+
+# A comparison that cannot finish is never a match. Loose objects are removed
+# to make git fail partway.
+printf 'pkgbase = evil\npkgname = evil\n' > "$T/aur/evil.git/.SRCINFO"
+mkdir -p "$T/aur/evil.git/zdir"; echo z > "$T/aur/evil.git/zdir/f"; pkg evil EVIL sub
+drop() { local o; o=$(git -C "$T/build" rev-parse "HEAD:$1"); rm -f "$T/build/.git/objects/${o:0:2}/${o:2}"; }
+loose() { rm -rf "$T/build"; git clone -q --no-hardlinks "$T/aur/evil.git" "$T/build"
+  local p; for p in "$T/build/.git/objects/pack/"*.pack; do [[ -f $p ]] || continue
+    mv "$p" "$T/p.pack"; rm -f "${p%.pack}".*; git -C "$T/build" unpack-objects -q < "$T/p.pack"; done; }
+decide evil; loose
+check "intact copy matches" '[[ $(hookb evil) == BUILD ]]'
+drop zdir; echo edited >> "$T/build/zdir/f"
+check "partial file list is not a match" '[[ $(git -C "$T/build" ls-tree -r HEAD 2>/dev/null | wc -l) -gt 0 && $(hookb evil) == ABORT* ]] && grep -q "could not list" "$T/hook.err"'
+loose; drop .SRCINFO
+check "unreadable source list is not a match" '[[ $(hookb evil) == ABORT* ]] && grep -q "source list" "$T/hook.err"'
+git -C "$T/aur/evil.git" rm -rq zdir .SRCINFO; git -C "$T/aur/evil.git" commit -qm nosrc; decide evil; clone evil
+check "missing source list is not a match" '[[ $(hookb evil) == ABORT* ]]'
 
 # AI review: opt-in and limits.
 rm -f "$AGENT_FILE" "$T/claude.args"; decide evil

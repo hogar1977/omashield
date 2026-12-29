@@ -221,16 +221,38 @@ gate_decide() {
 # --- Build inputs --------------------------------------------------------------
 
 # gate_differences <dir> <commit>: list package files in <dir> that are not
-# exactly the ones in <commit>. Contents are hashed directly, because git's
-# index can be told to ignore changes. Downloads and old builds in the same
-# folder are not part of the package; makepkg checks downloads itself.
+# exactly the ones in <commit>. Returns 1 when the comparison could not be
+# completed, so empty output alone never means a match. Contents are hashed
+# directly, because git's index can be told to ignore changes. Downloads and
+# old builds in the same folder are not part of the package; makepkg checks
+# downloads itself.
 gate_differences() {
-  local dir=$1 commit=$2 meta path mode type oid now name
+  local work rc
+  work=$(mktemp -d) || { echo "(could not compare: no temporary folder)"; return 1; }
+  gate_compare "$1" "$2" "$work"
+  rc=$?
+  rm -rf "$work"
+  return $rc
+}
+
+gate_compare() {
+  local dir=$1 commit=$2 work=$3 head meta path mode type oid now name
   local -A tracked=()
-  if [[ $(git -C "$dir" rev-parse --verify -q HEAD) != "$commit" ]]; then
-    echo "(a different AUR commit)"
-    return 0
+  # Complete listings first, each with its exit status checked.
+  if ! head=$(git -C "$dir" rev-parse --verify -q HEAD); then
+    echo "(could not read the AUR commit)"; return 1
   fi
+  if [[ $head != "$commit" ]]; then
+    echo "(a different AUR commit)"; return 0
+  fi
+  if ! git -C "$dir" ls-tree -r -z "$commit" > "$work/tree" 2>/dev/null || [[ ! -s $work/tree ]]; then
+    echo "(could not list the package files)"; return 1
+  fi
+  if ! git -C "$dir" cat-file blob "$commit:.SRCINFO" > "$work/srcinfo" 2>/dev/null \
+      || ! grep -qE '^pkgbase = .' "$work/srcinfo" || ! grep -qE '^pkgname = .' "$work/srcinfo"; then
+    echo "(could not read the package's source list, .SRCINFO)"; return 1
+  fi
+
   while IFS=$'\t' read -r -d '' meta path; do
     read -r mode type oid <<< "$meta"
     tracked[$path]=1
@@ -242,25 +264,27 @@ gate_differences() {
         && now=$(git -C "$dir" hash-object --no-filters -- "$dir/$path") ;;
     esac
     [[ -n $now && $now == "$oid" ]] || printf '%q\n' "$path"
-  done < <(git -C "$dir" ls-tree -r -z "$commit")
-  ((${#tracked[@]})) || echo "(no package files found)"
+  done < "$work/tree"
 
   # Local files the package builds from must be part of the commit too.
+  sed -nE 's/^[[:space:]]*(source(_[a-z0-9_]+)?|install|changelog) = //p' \
+    "$work/srcinfo" > "$work/sources" || { echo "(could not read the source list)"; return 1; }
   while IFS= read -r name; do
-    [[ $name == *://* || -n ${tracked[$name]:-} ]] || printf '%q (not in the package)\n' "$name"
-  done < <(git -C "$dir" show "$commit:.SRCINFO" 2>/dev/null \
-    | sed -nE 's/^[[:space:]]*(source(_[a-z0-9_]+)?|install|changelog) = //p' \
-    | sed '/:\/\//d; s/^.*:://' | sort -u)
+    [[ $name == *://* ]] && continue
+    name=${name##*::}
+    [[ -n $name && -n ${tracked[$name]:-} ]] || printf '%q (not in the package)\n' "$name"
+  done < "$work/sources"
+  return 0
 }
 
 # gate_verify <dir> <commit>: called by yay-init.lua before it uses an approval.
 gate_verify() {
-  local changed
+  local changed=""
   if [[ $2 =~ ^[0-9a-f]{40,64}$ ]] && changed=$(gate_differences "$1" "$2" 2>&1) \
       && [[ -z $changed ]]; then
     echo "__OMASHIELD__=match"
   else
-    printf 'Changed since you approved it:\n%s\n' "$changed" >&2
+    printf 'Changed since you approved it, or could not be verified:\n%s\n' "$changed" >&2
     echo "__OMASHIELD__=differs"
   fi
 }
@@ -302,9 +326,9 @@ gate_hook() {
   # The agent reads the published commit, so its advice would not cover files
   # that were edited here. The scanners above did read the edited files.
   local changed
-  changed=$(gate_differences "$dir" "$(git -C "$dir" rev-parse --verify -q HEAD)" 2>&1)
-  if [[ -n $changed ]]; then
-    printf '\e[1;33mFiles here differ from the published package, so there is no AI review:\e[0m\n%s\n' "$changed" >&2
+  if ! changed=$(gate_differences "$dir" "$(git -C "$dir" rev-parse --verify -q HEAD)" 2>&1) \
+      || [[ -n $changed ]]; then
+    printf '\e[1;33mFiles here differ from the published package or could not be verified, so there is no AI review:\e[0m\n%s\n' "$changed" >&2
   else
     agent_review "$base" "$dir" "$log" < /dev/tty >&2
   fi
