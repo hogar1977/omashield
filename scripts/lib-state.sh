@@ -23,12 +23,9 @@ APPROVED_AUR_FILE="$STATE_DIR/approved-aur"   # approved AUR pkgs ("<name> <epoc
 APPROVE_TTL_SEC=3600                          # approvals stay valid for 1h
 SHADOW_DIR="$STATE_DIR/bin"                   # PATH shadow dir (update stages)
 
-# AUR packages whose published .SRCINFO advertises a placeholder pkgver (e.g.
-# "0") that libalpm sorts newer than the real pkgver() output. They show a
-# phantom update forever, so hide them here and exclude them from upgrades in
-# yay-init.lua (keep both lists in sync). Rebuild manually when needed:
-#   yay -S <pkg>
-BROKEN_PKGVER_PKGS="libfprint-egismoc-sdcp-git"
+# Optional personal list of AUR packages to leave out of updates, one name per
+# line, "#" starts a comment. Also read by yay-init.lua.
+HIDDEN_UPDATES_FILE="$STATE_DIR/hidden-updates"
 
 EXT_MENU="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 YAY_INIT="$HOME/.config/yay/init.lua"
@@ -131,7 +128,14 @@ list_repo_updates() {
   pacman -Qu 2>/dev/null | awk '{print $1}'
 }
 
-# Pending AUR update names, minus the stock ignore list (live RPC).
+# Names in the personal hidden-updates list, one per line.
+hidden_updates() {
+  [[ -f $HIDDEN_UPDATES_FILE ]] || return 0
+  sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$HIDDEN_UPDATES_FILE"
+}
+
+# Pending AUR update names, minus the stock ignore list and the personal
+# hidden-updates list (live RPC).
 list_aur_updates() {
   local raw stock_ignore p
   # Require the "<name> <old> -> <new>" shape: yay may print informational
@@ -139,10 +143,9 @@ list_aur_updates() {
   raw=$(yay -Qua 2>/dev/null \
     | sed 's/\x1b\[[0-9;]*m//g' \
     | awk '$3 == "->" && $1 ~ /^[[:alnum:]@._+-]+$/ { print $1 }')
-  # Hide known-broken metadata phantoms (see BROKEN_PKGVER_PKGS).
-  for p in $BROKEN_PKGVER_PKGS; do
+  while IFS= read -r p; do
     raw=$(printf '%s\n' "$raw" | grep -vxF -- "$p" || true)
-  done
+  done < <(hidden_updates)
   stock_ignore=$(stock_aur_ignore)
   if [[ -z $stock_ignore ]]; then
     printf '%s\n' "$raw" | sed '/^$/d'

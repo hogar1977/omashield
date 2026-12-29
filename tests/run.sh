@@ -105,4 +105,26 @@ check "hook passes a clean package" '[[ $(hook good) == BUILD ]]'
 touch "$T/guard.silent"; check "hook does not trust a missing verdict" '[[ $(hook good) == ABORT* ]]'; rm "$T/guard.silent"
 echo "evil $(($(date +%s) - 4000)) $(head_of evil)" > "$A"
 check "expired approval is ignored" '[[ $(hook evil) == ABORT* ]]'
+
+# Personal hidden-updates list.
+stub "$T/bin/yay" <<'S'
+#!/bin/bash
+echo "good 1-1 -> 2-1"; echo "evil 1-1 -> 2-1"; echo ":: a notice"
+S
+cat > "$T/upgrade.lua" <<'S'
+local cb = {}
+local function nop() end
+yay = { log = { debug = nop, warn = nop, info = nop }, abort = error,
+  create_autocmd = function(n, o) cb[n] = o.callback end }
+dofile(arg[1])
+local r = cb.UpgradeSelect and cb.UpgradeSelect({ data = { upgrades = {
+  { name = "good", repository = "aur" }, { name = "evil", repository = "aur" } } } })
+print(r and table.concat(r.exclude, ",") or "")
+S
+upgrade() { luajit "$T/upgrade.lua" "$ROOT/yay-init.lua" 2>/dev/null; }
+H="$XDG_CONFIG_HOME/omashield/hidden-updates"
+check "nothing is hidden by default" '[[ $(list_aur_updates | xargs) == "good evil" && -z $(upgrade) && -z $(OMASHIELD_OFF=1 upgrade) ]]'
+printf '# mine\nevil  # reason\n' > "$H"
+check "listed package is hidden, shield ON and OFF" '[[ $(list_aur_updates) == good && $(upgrade) == evil && $(OMASHIELD_OFF=1 upgrade) == evil ]]'
+
 echo; ((fails == 0)) && echo "All tests passed." || { echo "$fails failed."; exit 1; }

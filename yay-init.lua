@@ -14,29 +14,19 @@ if state_f then
   state_f:close()
 end
 
--- AUR packages whose published .SRCINFO advertises a placeholder pkgver (e.g.
--- "0") that libalpm sorts newer than the real pkgver() output. yay then
--- "upgrades" them to the same commit on every run. Excluded from upgrades
--- unconditionally — shield ON or OFF — until the AUR metadata is fixed.
--- Keep in sync with BROKEN_PKGVER_PKGS in scripts/lib-state.sh.
-local PHANTOM_UPGRADES = {
-  ["libfprint-egismoc-sdcp-git"] = true,
-}
-
-local function phantom_excludes(upgrades)
-  local out = {}
-  for _, pkg in ipairs(upgrades or {}) do
-    if PHANTOM_UPGRADES[pkg.name] then
-      table.insert(out, pkg.name)
+-- Personal list of packages to leave out of upgrades, shield ON or OFF: one
+-- name per line, "#" starts a comment. No file means nothing is hidden.
+local hidden = {}
+do
+  local hf = io.open((os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config"))
+    .. "/omashield/hidden-updates", "r")
+  if hf then
+    for line in hf:lines() do
+      local name = line:gsub("#.*", ""):match("^%s*(%S+)%s*$")
+      if name then hidden[name] = true end
     end
+    hf:close()
   end
-  return out
-end
-
-local function warn_phantoms(names)
-  if #names == 0 then return end
-  yay.log.warn("omashield: excluding package(s) with broken AUR version metadata: " ..
-    table.concat(names, ", ") .. " — rebuild explicitly with: yay -S <name>")
 end
 
 if not shield_on
@@ -44,15 +34,18 @@ if not shield_on
    or os.getenv("AUR_AUDIT_OFF") == "1" then
   yay.log.info("omashield: OFF — hooks not registered (yay behaves as stock)")
 
-  -- Still break broken-metadata rebuild loops while the shield is off.
-  yay.create_autocmd("UpgradeSelect", {
-    desc = "Exclude packages with broken AUR version metadata",
-    callback = function(event)
-      local exclude = phantom_excludes(event.data.upgrades)
-      warn_phantoms(exclude)
-      return { exclude = exclude, skip_menu = false }
-    end,
-  })
+  if next(hidden) then
+    yay.create_autocmd("UpgradeSelect", {
+      desc = "Leave out packages on the personal hidden-updates list",
+      callback = function(event)
+        local exclude = {}
+        for _, pkg in ipairs(event.data.upgrades) do
+          if hidden[pkg.name] then table.insert(exclude, pkg.name) end
+        end
+        return { exclude = exclude, skip_menu = false }
+      end,
+    })
+  end
   return
 end
 
@@ -197,8 +190,8 @@ yay.create_autocmd("UpgradeSelect", {
 
     local to_audit = {}
     for _, pkg in ipairs(event.data.upgrades) do
-      if PHANTOM_UPGRADES[pkg.name] then
-        excluded[pkg.name] = "broken AUR pkgver metadata"
+      if hidden[pkg.name] then
+        excluded[pkg.name] = "on your hidden-updates list"
       elseif is_forced(pkg.name) or approved[pkg.name] then
         -- AURPreInstall still checks that the approved commit is the one built.
         yay.log.info("omashield: keeping " .. pkg.name .. " — approved by you.")
