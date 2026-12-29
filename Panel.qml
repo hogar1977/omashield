@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // OmaShield popup: switch, status, Update/Install/Audit entry points.
@@ -24,7 +25,7 @@ Panel {
     return u
   }
 
-  readonly property color contentForeground: bar ? bar.foreground : Color.foreground
+  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
   readonly property string contentFontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color secondaryForeground: Util.alpha(contentForeground, 0.54)
 
@@ -179,7 +180,7 @@ Panel {
             anchors.left: parent.left
             anchors.baseline: title.baseline
             text: root.shieldOn ? "\uDB81\uDD65" : "\uF512"
-            color: root.shieldOn ? Color.accent : Util.alpha(root.contentForeground, 0.4)
+            color: root.shieldOn ? Commons.Color.accent : Util.alpha(root.contentForeground, 0.4)
             font.family: root.contentFontFamily
             font.pixelSize: title.font.pixelSize
           }
@@ -206,7 +207,7 @@ Panel {
             Text {
               textFormat: Text.PlainText
               text: root.shieldOn ? "ON" : "OFF"
-              color: root.shieldOn ? Color.accent : root.secondaryForeground
+              color: root.shieldOn ? Commons.Color.accent : root.secondaryForeground
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.caption
               font.bold: true
@@ -216,7 +217,7 @@ Panel {
             ToggleSwitch {
               checked: root.shieldOn
               busy: setProcess.running
-              accent: Color.accent
+              accent: Commons.Color.accent
               foreground: root.contentForeground
               onToggled: root.tryToggle()
             }
@@ -237,7 +238,7 @@ Panel {
                   : "Off — stock omarchy flow")
               : (root.statusFailed ? "status unavailable" : "reading status…"))
           elide: Text.ElideRight
-          color: root.statusFailed || root.widgetState === "disabled" ? Color.urgent : root.secondaryForeground
+          color: root.statusFailed || root.widgetState === "disabled" ? Commons.Color.urgent : root.secondaryForeground
           font.family: root.contentFontFamily
           font.pixelSize: Style.font.caption
         }
@@ -286,7 +287,7 @@ Panel {
                 : "–  " + parent.modelData.label
               color: !parent.rowOn
                 ? root.secondaryForeground
-                : (parent.rowGood ? root.contentForeground : Color.urgent)
+                : (parent.rowGood ? root.contentForeground : Commons.Color.urgent)
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.body
             }
@@ -298,7 +299,7 @@ Panel {
               text: parent.rowOn ? (parent.rowGood ? "ready" : "missing") : "off"
               color: !parent.rowOn
                 ? root.secondaryForeground
-                : (parent.rowGood ? secondaryForeground : Util.alpha(Color.urgent, 0.9))
+                : (parent.rowGood ? root.secondaryForeground : Util.alpha(Commons.Color.urgent, 0.9))
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.caption
             }
@@ -319,7 +320,7 @@ Panel {
           text: root.liveTotal === "0"
             ? "Everything is up to date."
             : "→ " + root.liveText + " pending — Update preselects all of them."
-          color: root.liveTotal === "0" ? root.secondaryForeground : Color.accent
+          color: root.liveTotal === "0" ? root.secondaryForeground : Commons.Color.accent
           font.family: root.contentFontFamily
           font.pixelSize: Style.font.caption
           wrapMode: Text.WordWrap
@@ -372,9 +373,9 @@ Panel {
 
         Button {
           text: "Uninstall"
-          foreground: Color.urgent
+          foreground: Commons.Color.urgent
           fontFamily: root.contentFontFamily
-          accent: Color.urgent
+          accent: Commons.Color.urgent
           onClicked: root.askUninstall()
         }
       }
@@ -428,7 +429,7 @@ Panel {
 
       Rectangle {
         anchors.fill: parent
-        color: Util.alpha(Color.background, 0.7)
+        color: Util.alpha(Commons.Color.background, 0.7)
 
         MouseArea { anchors.fill: parent; onClicked: depsDialog.close() }
 
@@ -437,8 +438,8 @@ Panel {
           width: Math.min(parent.width - Style.space(32), Style.space(370))
           height: card.contentTopInset + card.contentBottomInset + messageText.implicitHeight + Style.space(20) + Style.space(34)
           anchors.centerIn: parent
-          color: Color.background
-          borderSpec: Border.flat(Color.accent, Style.normalBorderWidth)
+          color: Commons.Color.background
+          borderSpec: Border.flat(Commons.Color.accent, Style.normalBorderWidth)
           padding: Style.space(18)
 
           MouseArea { anchors.fill: parent; onClicked: {} }
@@ -470,16 +471,16 @@ Panel {
               width: Style.space(88)
               height: Style.space(34)
               color: activeFocus
-                ? Util.alpha(Color.foreground, 0.08)
+                ? Util.alpha(Commons.Color.foreground, 0.08)
                 : "transparent"
-              borderSpec: Border.flat(activeFocus ? Color.accent : Util.alpha(root.contentForeground, 0.38), Style.normalBorderWidth)
+              borderSpec: Border.flat(activeFocus ? Commons.Color.accent : Util.alpha(root.contentForeground, 0.38), Style.normalBorderWidth)
               radius: 0
 
               Text {
                 textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: "Understood"
-                color: activeFocus ? Color.accent : root.contentForeground
+                color: activeFocus ? Commons.Color.accent : root.contentForeground
                 font.family: root.contentFontFamily
                 font.pixelSize: Style.font.caption
               }
