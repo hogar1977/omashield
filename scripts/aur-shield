@@ -30,6 +30,9 @@ Usage:  omarchy-omashield <command>
                          picks (aur-scan + yay-guard), greenlight, then run the
                          full omarchy update with the chosen set.
   install-aur            Guarded AUR install (Install > AUR override).
+  agent [name]           Show or choose the AI reviewer for flagged packages:
+                         auto (Omarchy's default agent), claude, opencode,
+                         pi, or none.
   audit                  Audit all installed AUR packages with both tools.
   uninstall [--yes]      Remove every OmaShield customization, then remove the
                          plugin itself (Uninstall button from the panel).
@@ -89,8 +92,9 @@ cmd_pending() {
 cmd_set() {
   case "${1:-}" in
     on)
-      if ! shield_activate; then
-        local rc=$?
+      local rc=0
+      shield_activate || rc=$?
+      if ((rc != 0)); then
         if ((rc == 3)); then
           err "OmaShield needs aur-scanner and yay-guard before it can switch ON."
           err "Install them through the standard procedure, then switch ON again."
@@ -175,6 +179,19 @@ cmd_aur_install() {
   guard_aur_install "$@"
 }
 
+cmd_agent() {
+  local a
+  if [[ -n ${1:-} ]]; then
+    if [[ $1 != "auto" && $1 != "none" ]] && ! agent_supported "$1"; then
+      err "Unsupported agent: $1. Choose auto, none, ${AGENTS_SUPPORTED[*]}."
+      return 1
+    fi
+    printf '%s\n' "$1" > "$AGENT_FILE"
+  fi
+  echo "setting: $(agent_setting)"
+  if a=$(agent_resolve 2>&1); then echo "reviewer: $a"; else echo "$a"; fi
+}
+
 cmd_audit() {
   require_tools || return 1
 
@@ -252,8 +269,10 @@ case "$cmd" in
   set)              cmd_set "${1:-}" ;;
   update)           cmd_update "$@" ;;
   install-aur)      cmd_aur_install "$@" ;;
+  agent)            cmd_agent "$@" ;;
+  gate-hook)        gate_hook "$@" ;;  # internal: called by yay-init.lua
   audit)            cmd_audit ;;
   uninstall)        cmd_uninstall "$@" ;;
   help|-h|--help)   usage ;;
-  *)                err "Unknown command: $cmd"; usage; return 1 ;;
+  *)                err "Unknown command: $cmd"; usage; exit 1 ;;
 esac

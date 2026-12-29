@@ -78,50 +78,36 @@ local PY = "python3"
 local AI_MODE   = "suspicious"
 local ENGINE    = nil          -- nil = inherit AUR_AUDIT_ENGINE from env
 local FAIL_ON   = "high"
-local STRICT    = false        -- fail-open: missing auditor warns, doesn't block
 local RECENT_DAYS = 2          -- pre-exclude AUR pkgs modified this many days ago
 
 local ALLOWLIST = {
   -- ["my-own-package"] = true,
 }
 
--- Explicit user force from the guarded flows. guard-install.sh and
--- guard-update.sh record "<name> <epoch>" here when you choose "Force
--- install anyway"; fresh entries (<= FORCE_TTL) bypass both hook layers for
--- that package only. Everything else is still audited. Expires automatically
--- so a past force never silently disables future protection.
-local FORCED_FILE = os.getenv("HOME") .. "/.config/omashield/forced-aur"
-local FORCE_TTL = 3600
-local forced = {}
+-- Decisions from the guarded flows: "<name> <epoch> <commit>" per line. A
+-- fresh entry skips the review for that exact AUR commit; a package that
+-- changed after it was approved is reviewed and asked about again.
+local HOME = os.getenv("HOME")
+local CLI = HOME .. "/.local/bin/omarchy-omashield"
+local APPROVE_TTL = 3600
+local approved = {}
 do
-  local ff = io.open(FORCED_FILE, "r")
-  if ff then
+  local af = io.open((os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config"))
+    .. "/omashield/approved-aur", "r")
+  if af then
     local now = os.time()
-    for line in ff:lines() do
-      local name, ts = line:match("^(%S+)%s*(%d*)$")
-      if name then
-        if ts and ts ~= "" then
-          ts = tonumber(ts)
-          if ts and (now - ts) <= FORCE_TTL then forced[name] = true end
-        else
-          forced[name] = true
-        end
-      end
+    for line in af:lines() do
+      local name, ts, commit = line:match("^(%S+) (%d+) (%x+)$")
+      if name and now - tonumber(ts) <= APPROVE_TTL then approved[name] = commit end
     end
-    ff:close()
-  end
-  -- One-shot per-command override: OMASHIELD_FORCE="pkg1,pkg2" or "1" for all.
-  local env_force = os.getenv("OMASHIELD_FORCE")
-  if env_force == "1" then
-    forced["*"] = true
-  elseif env_force and env_force ~= "" then
-    for n in env_force:gmatch("[^,%s]+") do forced[n] = true end
+    af:close()
   end
 end
 
-local function is_forced(name)
-  return forced[name] or forced["*"]
-end
+-- One-shot override: OMASHIELD_FORCE="pkg1,pkg2", or "1" for all.
+local forced = {}
+for n in (os.getenv("OMASHIELD_FORCE") or ""):gmatch("[^,%s]+") do forced[n] = true end
+local function is_forced(name) return forced[name] or forced["1"] end
 
 local function shquote(s)
   return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
@@ -132,25 +118,23 @@ local function envprefix()
   return ""
 end
 
-local function audit(pkgbase, dir)
-  if not audit_bin then return "error" end
-  local cmd = envprefix() .. table.concat({
-    PY, shquote(audit_bin), "hook", shquote(pkgbase), shquote(dir),
-    "--ai", AI_MODE, "--fail-on", FAIL_ON, "2>&1",
-  }, " ")
-  local f = io.popen(cmd, "r")
-  if not f then return "error" end
-  local verdict = "error"
-  for line in f:lines() do
-    local v = line:match("^__AUR_AUDIT__=(%S+)")
-    if v then
-      verdict = v
-    else
-      io.stderr:write(line, "\n")
-    end
-  end
+-- Commit checked out in yay's build directory, or nil.
+local function head_commit(dir)
+  local f = io.popen("git -C " .. shquote(dir) .. " rev-parse --verify -q HEAD 2>/dev/null", "r")
+  if not f then return nil end
+  local out = f:read("*a") or ""
   f:close()
-  return verdict
+  return out:match("^(%x+)")
+end
+
+-- Full review (both scanners, AI advice, question) by the OmaShield CLI.
+-- Anything but an explicit "allow" blocks.
+local function review(base, dir)
+  local f = io.popen(shquote(CLI) .. " gate-hook " .. shquote(base) .. " " .. shquote(dir), "r")
+  if not f then return false end
+  local out = f:read("*a") or ""
+  f:close()
+  return out:match("__OMASHIELD__=(%a+)%s*$") == "allow"
 end
 
 local function audit_upstream(names)
@@ -178,71 +162,27 @@ end
 
 local BLOCKING = { critical = true, high = (FAIL_ON == "high") }
 
--- aur-scan over the build dir; true when high/critical findings block it.
--- (Exit status goes through a temp file: gopher-lua's popen hides it.)
-local function aur_scan_dir(pkgbase, dir)
-  local tmp = (os.getenv("TMPDIR") or "/tmp") .. "/omashield-scan"
-  local cmd = "aur-scan scan " .. shquote(dir) .. " --fail-on high --no-color" ..
-              " > " .. tmp .. ".out 2>&1; printf '%s' \"$?\" > " .. tmp .. ".rc"
-  local h = io.popen(cmd)
-  if h then h:close() else
-    yay.log.warn("aur-scan: could not run for " .. pkgbase)
-    return false
-  end
-
-  local rc = "0"
-  local rf = io.open(tmp .. ".rc", "r")
-  if rf then rc = rf:read("*a"); rf:close() end
-
-  local of = io.open(tmp .. ".out", "r")
-  if of then io.stdout:write(of:read("*a")); of:close() end
-
-  return rc:match("^[1-9]") ~= nil
-end
-
--- Review each package before build: yay-guard verdict, then aur-scan.
+-- Review each package before build, unless this commit is already approved.
 yay.create_autocmd("AURPreInstall", {
   desc = "AUR security review before building (yay-guard + aur-scan)",
   callback = function(event)
-    local base = event.match
+    local base, dir = event.match, event.data.dir
     if ALLOWLIST[base] then
       yay.log.debug("omashield: in allowlist, skipping review of", base)
       return
     end
     if is_forced(base) then
-      yay.log.warn("omashield: FORCED " .. base .. " via explicit user choice — skipping yay-guard + aur-scan for this package.")
+      yay.log.warn("omashield: " .. base .. " forced with OMASHIELD_FORCE — not reviewed.")
       return
     end
-
-    -- Layer 1: yay-guard heuristic/metadata verdict.
-    if audit_bin then
-      yay.log.info("omashield: yay-guard reviewing " .. base .. "…")
-      local verdict = audit(base, event.data.dir)
-      if verdict == "error" then
-        if STRICT then
-          yay.abort("omashield: could not audit " .. base .. " (strict mode).")
-        else
-          yay.log.warn("omashield: could not audit " .. base .. "; continuing (fail-open).")
-        end
-      elseif BLOCKING[verdict] then
-        yay.abort(string.format(
-          "omashield: yay-guard BLOCKED %s (risk=%s). Check the report above. " ..
-          "To force: OMASHIELD_OFF=1 yay -S %s", base, verdict, base))
-      else
-        yay.log.info(string.format("omashield: yay-guard ok (%s, risk=%s)", base, verdict))
-      end
-    else
-      yay.log.warn("omashield: yay-guard missing — skipping for " .. base)
+    if approved[base] and dir and head_commit(dir) == approved[base] then
+      yay.log.info("omashield: " .. base .. " — you approved this version; continuing.")
+      return
     end
-
-    -- Layer 2: aur-scan static pattern review of the downloaded PKGBUILD.
-    if event.data.dir then
-      yay.log.info("omashield: aur-scan reviewing " .. base .. "…")
-      local blocked = aur_scan_dir(base, event.data.dir)
-      if blocked then
-        yay.abort("omashield: aur-scan BLOCKED " .. base ..
-          " — high/critical pattern in the PKGBUILD. To force: OMASHIELD_OFF=1 yay -S " .. base)
-      end
+    yay.log.info("omashield: reviewing " .. base .. "…")
+    if not (dir and review(base, dir)) then
+      yay.abort("omashield: " .. base .. " was not approved, so yay stopped. " ..
+        "To skip the review once: OMASHIELD_FORCE=" .. base .. " yay -S " .. base)
     end
   end,
 })
@@ -259,8 +199,9 @@ yay.create_autocmd("UpgradeSelect", {
     for _, pkg in ipairs(event.data.upgrades) do
       if PHANTOM_UPGRADES[pkg.name] then
         excluded[pkg.name] = "broken AUR pkgver metadata"
-      elseif is_forced(pkg.name) then
-        yay.log.warn("omashield: FORCED " .. pkg.name .. " via explicit user choice — keeping it in the upgrade.")
+      elseif is_forced(pkg.name) or approved[pkg.name] then
+        -- AURPreInstall still checks that the approved commit is the one built.
+        yay.log.info("omashield: keeping " .. pkg.name .. " — approved by you.")
       elseif pkg.repository == "aur" and not ALLOWLIST[pkg.name] then
         if cutoff and pkg.last_modified and pkg.last_modified >= cutoff then
           excluded[pkg.name] = string.format("modified <%dd ago", RECENT_DAYS)
@@ -288,7 +229,7 @@ yay.create_autocmd("UpgradeSelect", {
       end
       table.insert(exclude, name)
       yay.log.warn(string.format(
-        "  - %s (%s). To install it anyway: OMASHIELD_OFF=1 yay -S %s",
+        "  - %s (%s). To review and install it: yay -S %s",
         name, reason, name))
     end
     if not any then

@@ -26,10 +26,9 @@ yay -Sy --noconfirm \
 # uninstalled in this run, so the user knows to re-run Update.
 if [[ -f $SEEN_REPO_FILE ]]; then
   declare -A sel_set=() seen_set=()
-  local s c
   for s in "${selected[@]}"; do [[ -n $s ]] && sel_set[$s]=1; done
   while IFS= read -r c; do [[ -n $c ]] && seen_set[$c]=1; done < "$SEEN_REPO_FILE"
-  local surfaced=()
+  surfaced=()
   while IFS= read -r c; do
     if [[ -n $c && -z ${sel_set[$c]:-} && -z ${seen_set[$c]:-} ]]; then
       surfaced+=("$c")

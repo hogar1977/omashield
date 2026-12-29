@@ -36,30 +36,14 @@ guard_aur_install() {
 
   require_tools || return 1
 
-  if ! gate_scan "${names[@]}"; then
-    echo
-    if ! gum confirm --default=false \
-      --affirmative="Force install anyway" \
-      --negative="Cancel the installation" \
-      "High/critical findings were reported above. Force the installation?"; then
-      echo -e "\e[1;31mInstallation cancelled — nothing was installed.\e[0m"
-      return 1
-    fi
-    echo -e "\e[33mForcing the risky package(s) — your explicit choice.\e[0m"
-    # Propagate the force to the native yay hooks (they re-audit on `yay -S`
-    # and would otherwise block the same packages again). Fresh entries only;
-    # everything else is still audited.
-    shield_force_record "${names[@]}"
-  fi
-
-  echo
-  if ! gate_greenlight "${names[@]}"; then
-    echo -e "\e[1;31mInstallation cancelled — nothing was installed.\e[0m"
+  gate_review "${names[@]}" || gate_advise
+  if ! gate_decide; then
+    echo -e "\e[1;33mNothing was installed.\e[0m"
     return 1
   fi
 
-  # Greenlit: install (locate-db refresh stays on its regular schedule).
-  echo "$pkg_names" | sed 's/^/aur\//' | tr '\n' ' ' | xargs yay -S --noconfirm --needed
+  # Install (locate-db refresh stays on its regular schedule).
+  yay -S --noconfirm --needed "${GATE_ACCEPTED[@]/#/aur/}"
 }
 
 # Run only when invoked directly.

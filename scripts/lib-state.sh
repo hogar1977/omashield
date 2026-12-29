@@ -19,8 +19,8 @@ PENDING_REPO_FILE="$STATE_DIR/pending-repo"   # selected repo packages
 PENDING_MISE_FILE="$STATE_DIR/pending-mise"   # selected mise tools
 SEEN_REPO_FILE="$STATE_DIR/seen-repo"         # full repo list offered in the picker
 SCANNED_AUR_FILE="$STATE_DIR/scanned-aur"     # reviewed AUR set (stage stamp)
-FORCED_AUR_FILE="$STATE_DIR/forced-aur"       # explicitly forced AUR pkgs ("<name> <epoch>" per line)
-FORCE_TTL_SEC=3600                            # forced entries stay valid for 1h
+APPROVED_AUR_FILE="$STATE_DIR/approved-aur"   # approved AUR pkgs ("<name> <epoch> <commit>" per line)
+APPROVE_TTL_SEC=3600                          # approvals stay valid for 1h
 SHADOW_DIR="$STATE_DIR/bin"                   # PATH shadow dir (update stages)
 
 # AUR packages whose published .SRCINFO advertises a placeholder pkgver (e.g.
@@ -86,31 +86,23 @@ shield_missing_deps() {
   printf '%s\n' "${missing[@]}"
 }
 
-# Record packages as explicitly forced by the user ("Force install anyway").
-# The native yay hooks read this file and skip both layers for fresh entries
-# only, so a force choice in the guarded flows actually installs. Entries
-# expire after $FORCE_TTL_SEC so a past force never silently disables future
-# protection. Prunes expired entries on every write. Never fails.
-shield_force_record() {
-  (($# == 0)) && return 0
-  local now tmp p
-  now=$(date +%s 2>/dev/null || printf '0')
-  tmp=$(mktemp) || return 0
-  if [[ -f $FORCED_AUR_FILE ]]; then
-    awk -v now="$now" -v ttl="$FORCE_TTL_SEC" \
-      '$2 ~ /^[0-9]+$/ { if (now - $2 <= ttl) print }' \
-      "$FORCED_AUR_FILE" > "$tmp" 2>/dev/null || true
-  else
-    : > "$tmp"
-  fi
-  for p in "$@"; do
-    [[ -n $p ]] || continue
-    grep -v "^${p} " "$tmp" > "$tmp.new" 2>/dev/null || true
-    mv "$tmp.new" "$tmp"
-    printf '%s %s\n' "$p" "$now" >> "$tmp"
-  done
+# shield_approve <name> <commit> [<name> <commit>]...: record the user's
+# decision for the native yay hooks. It covers only that AUR commit and expires
+# after $APPROVE_TTL_SEC. Expired and replaced entries are pruned.
+shield_approve() {
+  local now tmp
+  now=$(date +%s)
   mkdir -p "$STATE_DIR"
-  mv "$tmp" "$FORCED_AUR_FILE"
+  tmp=$(mktemp "$APPROVED_AUR_FILE.XXXXXX") || return 1
+  {
+    while (($# >= 2)); do
+      printf '%s %s %s\n' "$1" "$now" "$2"
+      shift 2
+    done
+    [[ -f $APPROVED_AUR_FILE ]] && cat "$APPROVED_AUR_FILE"
+  } | awk -v now="$now" -v ttl="$APPROVE_TTL_SEC" \
+    'NF == 3 && now - $2 <= ttl && !seen[$1]++' > "$tmp"
+  mv "$tmp" "$APPROVED_AUR_FILE"
 }
 
 # Whether the bar widget is enabled: "true", "false", or "unknown".

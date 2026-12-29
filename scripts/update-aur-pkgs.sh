@@ -52,5 +52,5 @@ if [[ -n $stock_ignore ]]; then
   yay -S --noconfirm --needed --cleanafter --ignore="$stock_ignore" "${selected[@]}"
 else
   yay -S --noconfirm --needed --cleanafter "${selected[@]}"
-fi
+fi || echo -e "\e[1;31mOmaShield: yay reported an error — some AUR updates were not installed (see above).\e[0m"
 echo

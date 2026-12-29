@@ -236,32 +236,14 @@ guard_update() {
   if ((${#kept_aur[@]})); then
     require_tools || return 1
 
-    if ! gate_scan "${kept_aur[@]}"; then
-      echo
-      if gum confirm --default=false \
-        --affirmative="Force install anyway" \
-        --negative="Skip the AUR stage" \
-        "High/critical findings were reported above. What should OmaShield do?"; then
-        echo -e "\e[33mForcing the risky AUR update(s) — your explicit choice.\e[0m"
-        # Propagate the force to the native yay hooks (the shadow AUR stage
-        # runs `yay -S` later and would otherwise block/exclude these again).
-        shield_force_record "${kept_aur[@]}"
-      else
-        echo -e "\e[1;31mAUR stage skipped — the repo selection below still updates.\e[0m"
-        save_repo_only "${kept_repo[@]}"
-        return 0
-      fi
-    fi
-
-    echo
-    if ! gum confirm --default=true \
-      --affirmative="Proceed with ${#kept_aur[@]} AUR update(s)" \
-      --negative="Abort — skip the AUR stage" \
-      "Greenlight the scanned AUR updates? The rest of the omarchy update continues after this."; then
-      echo -e "\e[1;31mAUR stage skipped by you — the repo selection below still updates.\e[0m"
+    gate_review "${kept_aur[@]}" || gate_advise
+    if ! gate_decide; then
+      echo -e "\e[1;33mAUR updates skipped — the repo selection still updates.\e[0m"
       save_repo_only "${kept_repo[@]}"
       return 0
     fi
+    kept_aur=("${GATE_ACCEPTED[@]}")
+    kept_arr=("${kept_repo[@]}" "${kept_aur[@]}")
   else
     echo -e "\e[32mNo AUR packages in this update — aur-scan and yay-guard are not needed.\e[0m"
   fi

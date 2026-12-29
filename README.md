@@ -92,9 +92,37 @@ stock widget) and the shield on the right. Either opens this popup. Disable
 the stock `omarchy.system-update` widget (`omarchy plugin disable
 omarchy.system-update`) to avoid two updaters side by side.
 
-During Update, declining the AUR set (after a finding, or at greenlight)
-defers only the AUR stage — the repo picks still install. Cancelling the
-picker itself (`esc`) aborts the whole update; nothing runs.
+Skipping the AUR packages during Update still installs the repo picks.
+Cancelling the picker itself (`esc`) aborts the whole update; nothing runs.
+
+## Review and decision
+
+1. OmaShield downloads the selected packages and their AUR dependencies and
+   scans those exact commits with both tools.
+2. For each package with a high/critical finding, or that could not be fully
+   reviewed, an AI agent reads the package files and scan results and
+   recommends install, caution, or avoid. This is advice only.
+3. You are asked once: install everything, only the clean packages, or none.
+
+That answer is final. It is saved in `~/.config/omashield/approved-aur` for
+one hour and the yay hooks accept it, dependencies included. It covers only
+the reviewed commits: if a package changes before it is built, or you run
+`yay` directly, the hook reviews it and asks there. Without a terminal to ask
+on, a flagged package is blocked.
+
+### AI reviewer
+
+`omarchy-omashield agent` shows the reviewer; add a name to change it:
+
+| Value | Reviewer |
+|---|---|
+| `auto` | Omarchy's default agent (the default) |
+| `claude`, `opencode`, `pi` | That agent |
+| `none` | No AI review |
+
+Package files may contain text meant to manipulate an AI, so only agents that
+can run without any tools are supported. Package files and scan results are
+sent to the agent's provider. If the review fails, you decide without it.
 
 ## Files touched (all reversible via Uninstall)
 
@@ -103,7 +131,7 @@ picker itself (`esc`) aborts the whole update; nothing runs.
 | `~/.local/bin/omarchy-omashield` | Symlink to this plugin's CLI (created on first ON). |
 | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | `update.omarchy` / `install.aur` routed through OmaShield (stock values captured once for restore). |
 | `~/.config/yay/init.lua` | Native guard hooks (pre-existing user file backed up as `init.lua.omashield-bak.*` first). |
-| `~/.config/omashield/` | State (`enabled=1/0`), pending selections, review stamp, PATH-shadow symlinks. |
+| `~/.config/omashield/` | State (`enabled=1/0`), pending selections, review stamp, approvals, AI reviewer choice, PATH-shadow symlinks. |
 
 Nothing is installed system-wide. OmaShield scripts never handle elevation
 themselves: the single credential prompt of an update comes from the stock
@@ -135,17 +163,19 @@ left to its regular schedule.)
 
 - `OMASHIELD_OFF=1` (or yay-guard's `AUR_AUDIT_OFF=1`)
   disables the hooks and the guarded flows for a single command.
-- Choosing **Force install anyway** in the guarded Update/Install flows
-  records those packages in `~/.config/omashield/forced-aur` for one hour,
-  so the native yay hooks let exactly those packages through on the
-  subsequent `yay -S` (everything else is still audited). No manual
-  `OMASHIELD_OFF=1` retry is needed.
+- `OMASHIELD_FORCE="pkg1,pkg2"` (or `1` for all) skips the review of just
+  those packages for a single `yay` command.
 
 ## Removal (manual, without the panel)
 
 ```bash
 omarchy-omashield uninstall --yes
 ```
+
+## Tests
+
+`tests/run.sh` runs the scripts and the yay hook against stub tools. It
+installs nothing and needs no network.
 
 ## License
 
