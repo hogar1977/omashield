@@ -23,6 +23,13 @@ FORCED_AUR_FILE="$STATE_DIR/forced-aur"       # explicitly forced AUR pkgs ("<na
 FORCE_TTL_SEC=3600                            # forced entries stay valid for 1h
 SHADOW_DIR="$STATE_DIR/bin"                   # PATH shadow dir (update stages)
 
+# AUR packages whose published .SRCINFO advertises a placeholder pkgver (e.g.
+# "0") that libalpm sorts newer than the real pkgver() output. They show a
+# phantom update forever, so hide them here and exclude them from upgrades in
+# yay-init.lua (keep both lists in sync). Rebuild manually when needed:
+#   yay -S <pkg>
+BROKEN_PKGVER_PKGS="libfprint-egismoc-sdcp-git"
+
 EXT_MENU="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 YAY_INIT="$HOME/.config/yay/init.lua"
 CMD_BIN="$HOME/.local/bin/$CMD_NAME"
@@ -134,8 +141,16 @@ list_repo_updates() {
 
 # Pending AUR update names, minus the stock ignore list (live RPC).
 list_aur_updates() {
-  local raw stock_ignore
-  raw=$(yay -Qua 2>/dev/null | awk '{print $1}')
+  local raw stock_ignore p
+  # Require the "<name> <old> -> <new>" shape: yay may print informational
+  # lines (e.g. hook notices) on stdout, and those are not package updates.
+  raw=$(yay -Qua 2>/dev/null \
+    | sed 's/\x1b\[[0-9;]*m//g' \
+    | awk '$3 == "->" && $1 ~ /^[[:alnum:]@._+-]+$/ { print $1 }')
+  # Hide known-broken metadata phantoms (see BROKEN_PKGVER_PKGS).
+  for p in $BROKEN_PKGVER_PKGS; do
+    raw=$(printf '%s\n' "$raw" | grep -vxF -- "$p" || true)
+  done
   stock_ignore=$(stock_aur_ignore)
   if [[ -z $stock_ignore ]]; then
     printf '%s\n' "$raw" | sed '/^$/d'
