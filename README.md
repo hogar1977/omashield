@@ -20,13 +20,14 @@ the decision to you.
    they depend on: `aur-scan` looks for dangerous code, and `yay-guard` looks
    for suspicious signs, such as a known-bad package or a missing maintainer.
 3. **Get advice.** If a package has a high-risk finding, or could not be fully
-   checked, an AI agent reads its files and recommends install, caution, or
-   avoid. It only advises.
+   checked, an AI agent can read its files and recommend install, caution, or
+   avoid. It only advises, and is used only if you say yes the first time.
 4. **Decide.** Install everything, only the clean packages, or none. You are
    asked once, and repo updates continue either way.
 
-Your approval covers only the version that was scanned and lasts one hour. If
-the package changes before it is built, you are asked again. Running `yay`
+Your approval covers only the files that were scanned and lasts one hour. They
+are compared again right before the build, and you are asked again if anything
+changed. Running `yay`
 yourself is covered too: it stops and asks when a package is flagged.
 
 ## Install
@@ -65,10 +66,12 @@ avoid seeing two, run `omarchy plugin disable omarchy.system-update`.
 
 ## Settings
 
-**AI reviewer:** `omarchy-omashield agent <name>`, where the name is `auto`
-(Omarchy's default agent), `claude`, `opencode`, `pi`, or `none`. The package's
-files and scan results are sent to that agent's provider. The agent gets no
-tools, because a package could contain text meant to trick it.
+**AI reviewer:** off until you agree to it. The review sends the package's files
+and scan results to the AI provider, so OmaShield asks once and remembers your
+answer. Change it with `omarchy-omashield agent <name>`: `auto` (Omarchy's
+default agent), `claude`, `opencode`, `pi`, `none`, or `ask`. Without it, both
+scanners still work as usual. The agent gets no tools, because a package could
+contain text meant to trick it.
 
 **Hidden updates:** list AUR packages you never want offered as updates in
 `~/.config/omashield/hidden-updates`, one per line. This also applies while

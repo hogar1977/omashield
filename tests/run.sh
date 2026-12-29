@@ -49,6 +49,8 @@ stub "$T/bin/claude" <<'S'
 echo "$*" > "$T/claude.args"; pwd > "$T/claude.pwd"; cat > "$T/claude.prompt"
 [[ -f $T/claude.fail ]] && exit 1
 printf 'RECOMMENDATION: CAUTION\nbecause \033[2Jreasons\n'
+[[ -f $T/claude.flood ]] && yes "blah blah"
+exit 0
 S
 pkg() { local d="$T/aur/$1.git"; mkdir -p "$d"; git -C "$d" init -q 2>/dev/null
   printf '%s\n' "${@:2}" > "$d/PKGBUILD"; git -C "$d" add -A; git -C "$d" commit -qm "$1"; }
@@ -56,6 +58,7 @@ echo SECRET > "$T/secret"; mkdir -p "$T/aur/evil.git"; ln -s "$T/secret" "$T/aur
 pkg good ok; pkg evil EVIL; pkg parent aurdep=child; pkg child EVIL; pkg splitbase ok
 
 source "$ROOT/scripts/lib-gate.sh"
+echo claude > "$AGENT_FILE"   # opted in, unless a test says otherwise
 A="$XDG_CONFIG_HOME/omashield/approved-aur"
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
@@ -105,6 +108,40 @@ check "hook passes a clean package" '[[ $(hook good) == BUILD ]]'
 touch "$T/guard.silent"; check "hook does not trust a missing verdict" '[[ $(hook good) == ABORT* ]]'; rm "$T/guard.silent"
 echo "evil $(($(date +%s) - 4000)) $(head_of evil)" > "$A"
 check "expired approval is ignored" '[[ $(hook evil) == ABORT* ]]'
+
+# An approval covers the files, not just the commit.
+clone() { rm -rf "$T/build"; git clone -q "$T/aur/$1.git" "$T/build"; }
+hookb() { setsid -w luajit "$T/hook.lua" "$ROOT/yay-init.lua" "$1" "$T/build" 2>"$T/hook.err" < /dev/null; }
+echo "Install a" > "$T/pick"; decide evil; clone evil
+echo old > "$T/build/evil-1-1.pkg.tar.zst"
+check "old builds in the folder do not matter" '[[ $(hookb evil) == BUILD ]]'
+echo "EVIL more" >> "$T/build/PKGBUILD"
+check "edited PKGBUILD voids the approval" '[[ $(hookb evil) == ABORT* ]] && grep -q "^PKGBUILD" "$T/hook.err"'
+git -C "$T/build" update-index --assume-unchanged PKGBUILD
+check "an edit hidden from git status is still found" '[[ -z $(git -C "$T/build" status --porcelain -uno) && $(hookb evil) == ABORT* ]]'
+clone evil; ln -sf /etc/hostname "$T/build/link"
+check "redirected symlink voids the approval" '[[ $(hookb evil) == ABORT* ]]'
+clone evil; rm "$T/build/PKGBUILD"; ln -s "$T/aur/evil.git/PKGBUILD" "$T/build/PKGBUILD"
+check "file replaced by a symlink voids the approval" '[[ $(hookb evil) == ABORT* ]]'
+printf '\tsource = patch.diff\n\tsource = x::https://e.x/a.tgz\n' > "$T/aur/evil.git/.SRCINFO"; pkg evil EVIL src
+decide evil; clone evil; echo x > "$T/build/patch.diff"
+check "undeclared local source voids the approval" '[[ $(hookb evil) == ABORT* ]] && grep -q "patch.diff (not in" "$T/hook.err" && ! grep -q "a.tgz" "$T/hook.err"'
+
+# AI review: opt-in and limits.
+rm -f "$AGENT_FILE" "$T/claude.args"; decide evil
+check "nothing is sent without an answer" '[[ $rc == 0 && ! -f $T/claude.args && ! -f $AGENT_FILE ]] && grep -q "nothing was sent" "$T/out"'
+echo "No, only" > "$T/pick"; decide evil
+check "a no is remembered and sends nothing" '[[ ! -f $T/claude.args && $(cat "$AGENT_FILE") == none ]]'
+rm -f "$AGENT_FILE"; echo "Yes, use" > "$T/pick"; decide evil
+check "a yes is remembered for that agent" '[[ -f $T/claude.args && $(cat "$AGENT_FILE") == claude ]]'
+echo "Install a" > "$T/pick"
+check "yay-guard never uses its own AI" '! grep -rnE -- "--ai (suspicious|always)|AI_MODE" "$ROOT/scripts" "$ROOT/yay-init.lua"'
+check "small package is not called incomplete" '! grep -q INCOMPLETE "$T/out"'
+head -c 30000000 /dev/zero | tr '\0' a > "$T/aur/evil.git/big"; pkg evil EVIL big; decide evil
+check "large file is cut and the review marked incomplete" 'grep -q "INCOMPLETE REVIEW" "$T/out" && (( $(wc -c < "$T/claude.prompt") < 160000 ))'
+git -C "$T/aur/evil.git" rm -q big; pkg evil EVIL small; pkg evil EVIL small2
+touch "$T/claude.flood"; SECONDS=0; decide evil; rm "$T/claude.flood"
+check "endless reply is cut off and marked" '((SECONDS < 20)) && grep -q "reply was cut off" "$T/out" && (( $(wc -c < "$T/out") < 40000 ))'
 
 # Personal hidden-updates list.
 stub "$T/bin/yay" <<'S'

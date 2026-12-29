@@ -218,6 +218,53 @@ gate_decide() {
   shield_approve "${records[@]}"
 }
 
+# --- Build inputs --------------------------------------------------------------
+
+# gate_differences <dir> <commit>: list package files in <dir> that are not
+# exactly the ones in <commit>. Contents are hashed directly, because git's
+# index can be told to ignore changes. Downloads and old builds in the same
+# folder are not part of the package; makepkg checks downloads itself.
+gate_differences() {
+  local dir=$1 commit=$2 meta path mode type oid now name
+  local -A tracked=()
+  if [[ $(git -C "$dir" rev-parse --verify -q HEAD) != "$commit" ]]; then
+    echo "(a different AUR commit)"
+    return 0
+  fi
+  while IFS=$'\t' read -r -d '' meta path; do
+    read -r mode type oid <<< "$meta"
+    tracked[$path]=1
+    now=""
+    case "$mode" in
+      120000) [[ -L $dir/$path ]] \
+        && now=$(printf '%s' "$(readlink -- "$dir/$path")" | git -C "$dir" hash-object --stdin) ;;
+      100644|100755) [[ -f $dir/$path && ! -L $dir/$path ]] \
+        && now=$(git -C "$dir" hash-object --no-filters -- "$dir/$path") ;;
+    esac
+    [[ -n $now && $now == "$oid" ]] || printf '%q\n' "$path"
+  done < <(git -C "$dir" ls-tree -r -z "$commit")
+  ((${#tracked[@]})) || echo "(no package files found)"
+
+  # Local files the package builds from must be part of the commit too.
+  while IFS= read -r name; do
+    [[ $name == *://* || -n ${tracked[$name]:-} ]] || printf '%q (not in the package)\n' "$name"
+  done < <(git -C "$dir" show "$commit:.SRCINFO" 2>/dev/null \
+    | sed -nE 's/^[[:space:]]*(source(_[a-z0-9_]+)?|install|changelog) = //p' \
+    | sed '/:\/\//d; s/^.*:://' | sort -u)
+}
+
+# gate_verify <dir> <commit>: called by yay-init.lua before it uses an approval.
+gate_verify() {
+  local changed
+  if [[ $2 =~ ^[0-9a-f]{40,64}$ ]] && changed=$(gate_differences "$1" "$2" 2>&1) \
+      && [[ -z $changed ]]; then
+    echo "__OMASHIELD__=match"
+  else
+    printf 'Changed since you approved it:\n%s\n' "$changed" >&2
+    echo "__OMASHIELD__=differs"
+  fi
+}
+
 # --- Native yay hook ---------------------------------------------------------
 
 # gate_hook <pkgbase> <dir>: called by yay-init.lua for each package that is
@@ -252,7 +299,15 @@ gate_hook() {
     echo "__OMASHIELD__=block"
     return 0
   fi
-  agent_review "$base" "$dir" "$log" >&2
+  # The agent reads the published commit, so its advice would not cover files
+  # that were edited here. The scanners above did read the edited files.
+  local changed
+  changed=$(gate_differences "$dir" "$(git -C "$dir" rev-parse --verify -q HEAD)" 2>&1)
+  if [[ -n $changed ]]; then
+    printf '\e[1;33mFiles here differ from the published package, so there is no AI review:\e[0m\n%s\n' "$changed" >&2
+  else
+    agent_review "$base" "$dir" "$log" < /dev/tty >&2
+  fi
   rm -f "$log"
   if gum confirm --default=false \
       --affirmative="Install anyway" --negative="Stop this yay run" \

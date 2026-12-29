@@ -67,9 +67,6 @@ end
 
 local PY = "python3"
 
--- AI verdict only when heuristics already flagged something (offline default).
-local AI_MODE   = "suspicious"
-local ENGINE    = nil          -- nil = inherit AUR_AUDIT_ENGINE from env
 local FAIL_ON   = "high"
 local RECENT_DAYS = 2          -- pre-exclude AUR pkgs modified this many days ago
 
@@ -78,7 +75,7 @@ local ALLOWLIST = {
 }
 
 -- Decisions from the guarded flows: "<name> <epoch> <commit>" per line. A
--- fresh entry skips the review for that exact AUR commit; a package that
+-- fresh entry skips the review for exactly those files; a package that
 -- changed after it was approved is reviewed and asked about again.
 local HOME = os.getenv("HOME")
 local CLI = HOME .. "/.local/bin/omarchy-omashield"
@@ -106,18 +103,14 @@ local function shquote(s)
   return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
 end
 
-local function envprefix()
-  if ENGINE then return "AUR_AUDIT_ENGINE=" .. shquote(ENGINE) .. " " end
-  return ""
-end
-
--- Commit checked out in yay's build directory, or nil.
-local function head_commit(dir)
-  local f = io.popen("git -C " .. shquote(dir) .. " rev-parse --verify -q HEAD 2>/dev/null", "r")
-  if not f then return nil end
+-- True when the files in the build directory are exactly the approved commit.
+-- Checked right before an approval is used; anything unclear means no.
+local function verified(dir, commit)
+  local f = io.popen(shquote(CLI) .. " gate-verify " .. shquote(dir) .. " " .. shquote(commit), "r")
+  if not f then return false end
   local out = f:read("*a") or ""
   f:close()
-  return out:match("^(%x+)")
+  return out:match("__OMASHIELD__=(%a+)%s*$") == "match"
 end
 
 -- Full review (both scanners, AI advice, question) by the OmaShield CLI.
@@ -135,11 +128,13 @@ local function audit_upstream(names)
   if #names == 0 or not audit_bin then return verdicts end
   local parts = { PY, shquote(audit_bin), "check" }
   for _, n in ipairs(names) do parts[#parts + 1] = shquote(n) end
-  parts[#parts + 1] = "--ai";      parts[#parts + 1] = AI_MODE
+  -- yay-guard has its own AI mode; package data only leaves this machine
+  -- through the reviewer the user opted in to.
+  parts[#parts + 1] = "--ai";      parts[#parts + 1] = "never"
   parts[#parts + 1] = "--fail-on"; parts[#parts + 1] = FAIL_ON
   parts[#parts + 1] = "--tokens";  parts[#parts + 1] = "2>&1"
 
-  local f = io.popen(envprefix() .. table.concat(parts, " "), "r")
+  local f = io.popen(table.concat(parts, " "), "r")
   if not f then return verdicts end
   for line in f:lines() do
     local n, v = line:match("^__AUR_AUDIT__=([^=]+)=(%S+)$")
@@ -155,7 +150,7 @@ end
 
 local BLOCKING = { critical = true, high = (FAIL_ON == "high") }
 
--- Review each package before build, unless this commit is already approved.
+-- Review each package before build, unless these files are already approved.
 yay.create_autocmd("AURPreInstall", {
   desc = "AUR security review before building (yay-guard + aur-scan)",
   callback = function(event)
@@ -168,9 +163,12 @@ yay.create_autocmd("AURPreInstall", {
       yay.log.warn("omashield: " .. base .. " forced with OMASHIELD_FORCE — not reviewed.")
       return
     end
-    if approved[base] and dir and head_commit(dir) == approved[base] then
-      yay.log.info("omashield: " .. base .. " — you approved this version; continuing.")
-      return
+    if approved[base] and dir then
+      if verified(dir, approved[base]) then
+        yay.log.info("omashield: " .. base .. " — you approved these files; continuing.")
+        return
+      end
+      yay.log.warn("omashield: " .. base .. " differs from what you approved — reviewing again.")
     end
     yay.log.info("omashield: reviewing " .. base .. "…")
     if not (dir and review(base, dir)) then
